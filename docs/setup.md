@@ -6,9 +6,11 @@ chat transcripts, and version control. It is longer than the quickstart in the
 [README](../README.md#quickstart) because the secret handling is the part
 worth doing slowly.
 
-A reminder before you start: **v0.1 is unit-tested with mocks and has not yet
-been verified against a live SwitchBot account.** Treat your first deployment
-as a test and work through
+A reminder before you start: **v0.1 was verified against a live SwitchBot
+account on 2026-12-20**, on top of its mock-based test suite — but that was
+one account and a few device types, not all of them (the
+[README](../README.md#status) lists the exact scope). Treat your own first
+deployment as a test anyway and work through
 [section 8](#8-first-live-test-sequence) in order.
 
 Throughout, `https://nephele.<your-subdomain>.workers.dev` stands for your
@@ -204,6 +206,26 @@ printf 'Authorization: Bearer %s\n' "$NEPHELE_TOKEN" | \
 (`-H @-` tells curl to read headers from stdin.) When you are done testing,
 `unset NEPHELE_TOKEN` and close the terminal.
 
+If your bridge token lives in 1Password, the 1Password CLI can inject it
+without any paste at all. Store a *secret reference* — `op://` followed by
+your vault, item, and field names — instead of the value, and run the request
+through `op run`:
+
+```sh
+export NEPHELE_URL="https://nephele.<your-subdomain>.workers.dev"
+export NEPHELE_TOKEN='op://<vault>/<item>/<field>'
+op run -- sh -c 'printf "Authorization: Bearer %s\n" "$NEPHELE_TOKEN" | \
+  curl -sS -H @- "$NEPHELE_URL/switchbot/devices"'
+```
+
+The reference itself is not a secret, so it is safe in shell history; `op run`
+resolves it only in the child process's environment and masks resolved secret
+values if they appear in output. The single quotes matter: they stop your
+outer shell from expanding the variables before `op` sees them. The header
+still reaches `curl` through stdin, so the value never appears in a command
+line. Other password managers have equivalents; the properties to keep are
+resolution at run time, no value in history or arguments, and nothing on disk.
+
 An alternative some people prefer is a header file with tight permissions
 (`chmod 600`, outside the repository, deleted afterward) passed as
 `-H @/path/to/header`. The stdin pattern above leaves nothing on disk, which
@@ -279,8 +301,14 @@ are the vendor side.
 
 ## 8. First live test sequence
 
-Because v0.1 has not been verified against a live account, do the first run as
-a deliberate sequence rather than wiring it straight into an agent and hoping:
+The core of this sequence is what verified v0.1 against a live account on
+2026-12-20: health, an unauthenticated `401`, devices, status, scenes (an
+empty list in that account), plus `404` for an unknown route and `405` for a
+wrong method. Two honest gaps in that run: a wrong token and the kill-switch
+drill in step 5 were not exercised live, so do not skip either on yours. The
+full sequence is still the recommended first run for your own deployment; run
+it deliberately rather than wiring the bridge straight into an agent and
+hoping:
 
 1. **Health.** `GET /health` returns `200 {"status":"ok"}`. This proves the
    Worker is deployed and the kill switch is off, and nothing more.
@@ -292,12 +320,14 @@ a deliberate sequence rather than wiring it straight into an agent and hoping:
    or timestamp handling were wrong, this is where it shows up, most likely as
    `502 vendor_auth_error`. Compare the list with the app; note any device
    that is missing (Cloud Services) or named differently than you expected.
-4. **Status.** Read one physical device you can physically verify — a meter
-   in the room you are sitting in is ideal — and check the values against the
-   app or the device itself. Note which fields your models actually return;
-   SwitchBot's status fields vary by device type and firmware, and the
-   [agent skill](../skills/nephele/SKILL.md) is written to expect that
-   variance rather than a fixed schema.
+4. **Status, scenes, and the allow-list.** Read one physical device you can
+   physically verify — a meter in the room you are sitting in is ideal — and
+   check the values against the app or the device itself. Note which fields
+   your models actually return; SwitchBot's status fields vary by device type
+   and firmware, and the [agent skill](../skills/nephele/SKILL.md) is written
+   to expect that variance rather than a fixed schema. Then list scenes
+   (`statusCode` 100, possibly an empty array) and confirm that, with your
+   token, an unknown route returns `404` and a wrong method returns `405`.
 5. **Kill-switch drill.** Set `NEPHELE_DISABLED` to `"true"` (in
    `wrangler.jsonc` and redeploy, or through the dashboard; see
    [operations.md](operations.md#if-a-token-leaks) for both paths and which to

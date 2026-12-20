@@ -8,15 +8,32 @@ small Worker that signs requests needs.
 
 ## Status
 
-**v0.1 is unit-tested with mocks. It has not yet been verified against a live
-SwitchBot account.**
+**v0.1 was verified against a live SwitchBot account on 2026-12-20.**
 
-That sentence is the honest status, and it should shape how you adopt this:
-the routing, authentication, signing, and error mapping are covered by tests
-that never touch the network, but no real SwitchBot token has been through the
-bridge yet. Expect the first live deployment to be a test, follow the
+The routing, authentication, signing, and error mapping are covered by tests
+that never touch the network, and the deployed bridge has now been through a
+real account as well. Verified live: `GET /health` returning
+`200 {"status":"ok"}`; an unauthenticated read returning `401 unauthorized`;
+the authenticated device list, device status, and scenes routes returning
+SwitchBot `statusCode` 100; and, after authentication, an unknown route
+returning `404` and a wrong method returning `405`.
+
+The scope of that verification matters as much as the date. It was one
+account, not every device type or firmware. The device types observed were a
+Hub 3 (whose status included `temperature`, `humidity`, `lightLevel`,
+`moveDetected`, `onlineStatus`, and `version`), Color Bulbs (status included
+`power`, `brightness`, `color`, and `colorTemperature`), and infrared remotes
+for an air conditioner and a light, which appear in the device list only and
+have no status to read. The scenes list in that account was empty, so the
+route is verified but individual scene entries were not observed. The kill
+switch was not exercised in that run; it remains covered by tests, and the
+drill in the setup guide is still worth doing on your own deployment. Write
+access is still not implemented: v0.1 cannot operate devices or run scenes.
+
+Still treat your own first deployment as a test, follow the
 [first live test sequence](docs/setup.md#8-first-live-test-sequence), and
-please report what you find. Do not build anything safety-critical on v0.1.
+please report what you find, especially for device types not listed above. Do
+not build anything safety-critical on v0.1.
 
 ## The problem
 
@@ -209,18 +226,18 @@ a README, including this one.
 
 ## Roadmap
 
-Deliberately short, and in order:
+Deliberately short, and in order. Verifying v0.1 against a live account was
+the first item; that is done (see [Status](#status) for the date and scope),
+and everything below is still a plan, not a promise.
 
-1. **Verify v0.1 against a live account** and fix whatever reality disagrees
-   with. Until then, everything below is a plan, not a promise.
-2. **Write access, typed.** Device commands and scene execution behind a
+1. **Write access, typed.** Device commands and scene execution behind a
    separate write token, a fail-closed allow-list of specific devices and
    commands, and per-command parameter schemas with validated ranges. No
    arbitrary JSON pass-through, no wildcards, request body limits. The design
    constraints are recorded now, in
    [ADR 0003](docs/adr/0003-read-only-first.md), so the easy version never
    ships by accident.
-3. **Maybe, later:** additional read routes if a concrete need appears, and
+2. **Maybe, later:** additional read routes if a concrete need appears, and
    only as explicit allow-list entries.
 
 Non-goals: a general SwitchBot proxy, multi-account or multi-user support,

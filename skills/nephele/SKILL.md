@@ -157,8 +157,14 @@ A curtain:
 
 Other models report other things — power state, battery level, motion or
 contact state, light level, lock state, position values, and so on — under
-model-specific field names. Read the fields that are present, name the units
-only when you are sure of them (SwitchBot meters report temperature in degrees
+model-specific field names. Two shapes observed from a live account on
+2026-12-20: a Hub 3 status included `temperature`, `humidity`, `lightLevel`,
+`moveDetected`, `onlineStatus`, and `version`, so a Hub 3 can answer room
+temperature and humidity questions even without a separate meter; a Color
+Bulb status included `power`, `brightness`, `color`, and `colorTemperature`.
+Treat these as observed examples, not guarantees for other firmware. Read the
+fields that are present, name the units only when you are sure of them
+(SwitchBot meters report temperature in degrees
 Celsius and humidity as a percentage), and if a field's meaning is genuinely
 unclear, say so rather than guessing. When precision matters, the per-device
 documentation in the official SwitchBot API repository is the authority.
@@ -183,8 +189,11 @@ and suggest comparing with the SwitchBot app.
 }
 ```
 
-Listing is all v0.1 does. You cannot run a scene, and the list does not tell
-you what a scene does — do not infer a scene's actions from its name and
+The example above follows the official documentation; the live verification
+on 2026-12-20 saw an empty scenes list, so scene entries themselves have not
+been observed through the bridge yet. Report whatever fields are actually
+present. Listing is all v0.1 does. You cannot run a scene, and the list does
+not tell you what a scene does — do not infer a scene's actions from its name and
 present the inference as fact.
 
 ## Safety and budget rules
