@@ -397,6 +397,144 @@ the Worker is the only component that holds them.
 - [ ] You know where [operations.md](operations.md) is, especially
       [leak response](operations.md#if-a-token-leaks).
 
+## Write access (optional)
+
+Everything above is the read bridge, and stopping there is a complete,
+supported deployment. This section adds commands for an allow-listed few
+devices, behind a separate token. Read
+[ADR 0005](adr/0005-write-access.md) first; in particular, v0.2's write path
+has not been verified against live hardware yet, and two vendor details are
+undocumented (see the [README](../README.md#status)). Do your first live test
+with someone in the room.
+
+### Generate the write token
+
+```sh
+openssl rand -hex 32
+```
+
+A new value, not the read token reused — the bridge refuses to open writes
+when both tokens are the same, and refuses one under 32 characters. Save it in
+your password manager as a separate entry. The write token is write-only: it
+reads nothing, and the read token commands nothing.
+
+### Write the allow-list
+
+`NEPHELE_WRITE_ALLOWLIST` is one JSON document naming the exact (device,
+command) pairs that exist. No wildcards; an empty `devices` list denies
+everything; anything the parser does not exactly understand — an unknown
+type, field, or command, a command the declared type does not have, a
+duplicated id — disables writes entirely while reads continue. Device ids
+below are fake placeholders; take real ones from `GET /switchbot/devices`.
+
+```json
+{
+  "devices": [
+    { "id": "000000000000", "type": "color-bulb",
+      "commands": ["turnOn", "turnOff", "setBrightness", "setColorTemperature"] },
+    { "id": "02-000000000000-00000000", "type": "infrared-air-conditioner",
+      "commands": ["setAll", "turnOff"] },
+    { "id": "02-000000000000-00000001", "type": "infrared-customize",
+      "buttons": ["Power", "Night"] }
+  ]
+}
+```
+
+The types are the whole vocabulary: `color-bulb` (`turnOn`, `turnOff`,
+`setBrightness`, `setColor`, `setColorTemperature` — no `toggle`),
+`infrared-air-conditioner` (`setAll`, `turnOff`), and `infrared-customize`,
+whose buttons are named exactly as they stand in the SwitchBot app. List only
+what the agent should reach: leaving `setColor` out is a real boundary, not a
+preference. You declare each device's type; a declaration that does not match
+the hardware is answered by the vendor's own type error.
+
+The list is a Worker secret rather than a committed file because device ids
+are account-specific and this repository is public — a compromise recorded in
+ADR 0005. Keep the canonical copy in your password manager, where its history
+is kept; that entry is your diff.
+
+### Set the write secrets
+
+Interactively, as in section 5:
+
+```sh
+pnpm exec wrangler secret put NEPHELE_WRITE_TOKEN
+pnpm exec wrangler secret put NEPHELE_WRITE_ALLOWLIST
+```
+
+If your password manager can inject secrets into a command's environment —
+1Password's `op run` is one example — the allow-list never has to be pasted
+anywhere. Keep references, never values, in an env file:
+
+```sh
+# nephele.env -- references only, safe to keep with your checkout
+NEPHELE_WRITE_TOKEN=<redacted>
+NEPHELE_WRITE_ALLOWLIST=<redacted>
+```
+
+```sh
+op run --env-file=nephele.env -- sh -c \
+  'printf %s "$NEPHELE_WRITE_ALLOWLIST" | pnpm exec wrangler secret put NEPHELE_WRITE_ALLOWLIST'
+op run --env-file=nephele.env -- sh -c \
+  'printf %s "$NEPHELE_WRITE_TOKEN" | pnpm exec wrangler secret put NEPHELE_WRITE_TOKEN'
+```
+
+Adapt the vault, item, and field names to your own; the point is that the
+values travel from the password manager to Wrangler's stdin without entering
+shell history, a file, or a chat.
+
+One local-development quirk, documented by Cloudflare: because
+`wrangler.jsonc` declares `secrets.required`, undeclared keys in `.dev.vars`
+are ignored by `wrangler dev`, so the optional write secrets will not load
+from a local file. Deployed secrets set with `wrangler secret put` are
+bindings regardless. To exercise writes locally, use a local-only copy of the
+configuration without the `secrets` block; do not add the write secrets to
+`secrets.required`, which would make every read-only deployment fail
+validation.
+
+### First live write test
+
+In this order, with the devices in sight, stopping at the first surprise.
+Present tokens the same safe way as the smoke tests in section 7 — from the
+password manager into the request, never typed into a command line.
+
+1. **Refusals first.** The read token on
+   `POST /switchbot/devices/:id/commands` returns `403 insufficient_role`; the
+   write token on `GET /switchbot/devices` returns the same; a device that is
+   not allow-listed returns `403 command_not_allowed`. None of these reaches
+   SwitchBot.
+2. **One bulb.** `turnOn`, then confirm with a status read; `setBrightness`
+   to 50; `setColorTemperature`; `turnOff`; status again. If brightness or
+   color temperature answers a vendor error with `statusCode` 190, you have
+   found the undocumented parameter type the README warns about — please
+   report it rather than retrying in a loop.
+3. **The air conditioner, off first.** `turnOff`; then one modest `setAll`
+   suited to the season, confirmed on the unit or its remote by eye; then
+   `turnOff`. Infrared has no feedback: the bridge can only say the command
+   was sent.
+4. **One learned button.** Check the button's exact name in the app, send it
+   once, and watch. Some learned remote types are not documented by the
+   vendor at all; a refusal here is information, not a reason to resend.
+5. **Drill both kill switches.** `NEPHELE_WRITE_DISABLED` = `"true"` stops
+   commands (`503 write_disabled`) while reads continue; the global switch
+   stops everything. Reconcile `wrangler.jsonc` with the state you leave
+   deployed.
+
+Never resend a command that answered `504 command_outcome_unknown` to see if
+it works this time. It may already have executed; check the device, or its
+status where one exists, and decide from evidence.
+
+### Register the write connector
+
+Agent platforms that hold one credential per connector need a second
+connector for the write token, pointing at the same Worker and describing
+only the command route. That separation is the boundary working as designed:
+the read connector's credential cannot operate anything even if its client
+is confused. Enter the write token only into the platform's secure capture,
+exactly as in section 9, and give the agent the updated
+[Nephele skill](../skills/nephele/SKILL.md), which carries the confirmation
+rules.
+
 ## Where to go next
 
 - Day-to-day running, rotation, and teardown:

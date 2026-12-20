@@ -3,23 +3,28 @@ import type { Brand, Result } from './result.js';
 import { err, ok } from './result.js';
 
 /**
- * The allow-list, and the whole of it: three reads.
+ * The route allow-list, and the whole of it: three reads and one
+ * command route.
  *
- * There is no generic passthrough and no write route to disable,
- * because none was built. A path is matched segment by segment
- * against the three shapes below; everything else is `not_found`,
+ * There is no generic passthrough. A path is matched segment by
+ * segment against the shapes below; everything else is `not_found`,
  * whatever its method, and a known shape with another method is
- * `method_not_allowed`. `/health` is not here: it is the one
- * unauthenticated route, and the handler answers it before
- * authentication, so this parser only ever sees authorized requests.
+ * `method_not_allowed`, carrying the one method that shape allows.
+ * Whether the command route is open at all — configured, enabled,
+ * and asked by the write role — is the handler's question, not this
+ * parser's. `/health` is not here: it is the one unauthenticated
+ * route, and the handler answers it before authentication, so this
+ * parser only ever sees authorized requests.
  */
 
 export type DeviceId = Brand<string, 'DeviceId'>;
 
-export type Route =
+export type ReadRoute =
   | { readonly kind: 'devices' }
   | { readonly kind: 'scenes' }
   | { readonly kind: 'deviceStatus'; readonly deviceId: DeviceId };
+
+export type Route = ReadRoute | { readonly kind: 'commands'; readonly deviceId: DeviceId };
 
 /**
  * A device id this bridge is willing to put in an upstream path:
@@ -42,7 +47,7 @@ const isDeviceIdCode = (code: number): boolean =>
   code === 0x2d || // -
   code === 0x5f; // _
 
-const isDeviceId = (value: string): value is DeviceId =>
+export const isDeviceId = (value: string): value is DeviceId =>
   value.length >= 1 &&
   value.length <= 64 &&
   Array.from({ length: value.length }, (_unused, index) => value.charCodeAt(index)).every(
@@ -65,7 +70,8 @@ const parseDeviceId = (segment: string): Result<DeviceId, BridgeError> => {
 type Shape =
   | { readonly kind: 'devices' }
   | { readonly kind: 'scenes' }
-  | { readonly kind: 'deviceStatus'; readonly segment: string };
+  | { readonly kind: 'deviceStatus'; readonly segment: string }
+  | { readonly kind: 'commands'; readonly segment: string };
 
 const shapeOf = (pathname: string): Shape | undefined => {
   const segments = pathname.split('/');
@@ -80,10 +86,10 @@ const shapeOf = (pathname: string): Shape | undefined => {
     segments[1] === 'switchbot' &&
     segments[2] === 'devices' &&
     segments[3] !== undefined &&
-    segments[3].length > 0 &&
-    segments[4] === 'status'
+    segments[3].length > 0
   ) {
-    return { kind: 'deviceStatus', segment: segments[3] };
+    if (segments[4] === 'status') return { kind: 'deviceStatus', segment: segments[3] };
+    if (segments[4] === 'commands') return { kind: 'commands', segment: segments[3] };
   }
   return undefined;
 };
@@ -91,7 +97,8 @@ const shapeOf = (pathname: string): Shape | undefined => {
 export const parseRoute = (method: string, pathname: string): Result<Route, BridgeError> => {
   const shape = shapeOf(pathname);
   if (shape === undefined) return err({ kind: 'not_found' });
-  if (method !== 'GET') return err({ kind: 'method_not_allowed' });
+  const allowed = shape.kind === 'commands' ? 'POST' : 'GET';
+  if (method !== allowed) return err({ kind: 'method_not_allowed', allow: allowed });
   switch (shape.kind) {
     case 'devices':
       return ok({ kind: 'devices' });
@@ -102,6 +109,10 @@ export const parseRoute = (method: string, pathname: string): Result<Route, Brid
       return deviceId.ok
         ? ok({ kind: 'deviceStatus', deviceId: deviceId.value })
         : deviceId;
+    }
+    case 'commands': {
+      const deviceId = parseDeviceId(shape.segment);
+      return deviceId.ok ? ok({ kind: 'commands', deviceId: deviceId.value }) : deviceId;
     }
   }
 };

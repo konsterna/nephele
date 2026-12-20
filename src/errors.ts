@@ -21,15 +21,23 @@ export type BridgeError =
   | {
       readonly kind:
         | 'unauthorized'
+        | 'insufficient_role'
+        | 'command_not_allowed'
         | 'invalid_device_id'
+        | 'invalid_command'
+        | 'body_too_large'
+        | 'unsupported_media_type'
         | 'not_found'
-        | 'method_not_allowed'
         | 'not_configured'
+        | 'write_not_configured'
+        | 'write_disabled'
         | 'bridge_disabled'
         | 'vendor_unreachable'
         | 'vendor_timeout'
+        | 'command_outcome_unknown'
         | 'internal_error';
     }
+  | { readonly kind: 'method_not_allowed'; readonly allow: 'GET' | 'POST' }
   | {
       readonly kind:
         | 'vendor_auth_error'
@@ -42,13 +50,21 @@ export type BridgeError =
 const statusOf = (error: BridgeError): number => {
   switch (error.kind) {
     case 'invalid_device_id':
+    case 'invalid_command':
       return 400;
     case 'unauthorized':
       return 401;
+    case 'insufficient_role':
+    case 'command_not_allowed':
+      return 403;
     case 'not_found':
       return 404;
     case 'method_not_allowed':
       return 405;
+    case 'body_too_large':
+      return 413;
+    case 'unsupported_media_type':
+      return 415;
     case 'internal_error':
       return 500;
     case 'vendor_auth_error':
@@ -58,9 +74,12 @@ const statusOf = (error: BridgeError): number => {
     case 'vendor_unreachable':
       return 502;
     case 'not_configured':
+    case 'write_not_configured':
+    case 'write_disabled':
     case 'bridge_disabled':
       return 503;
     case 'vendor_timeout':
+    case 'command_outcome_unknown':
       return 504;
   }
 };
@@ -73,8 +92,24 @@ const messageOf = (error: BridgeError): string => {
       return 'The device id is not a shape this bridge forwards.';
     case 'not_found':
       return 'No such route.';
+    case 'insufficient_role':
+      return 'This token does not carry the role this route requires.';
+    case 'command_not_allowed':
+      return 'That command is not allow-listed for that device.';
+    case 'invalid_command':
+      return 'The command body is not one this bridge sends.';
+    case 'body_too_large':
+      return 'The command body is larger than 1 KiB.';
+    case 'unsupported_media_type':
+      return 'Commands are JSON; send application/json.';
     case 'method_not_allowed':
-      return 'This bridge is read-only; use GET.';
+      return `Use ${error.allow} on this route.`;
+    case 'write_not_configured':
+      return 'Write access is not configured, or its configuration is unusable.';
+    case 'write_disabled':
+      return 'Write access is disabled by its kill switch.';
+    case 'command_outcome_unknown':
+      return 'The command may or may not have executed; it was not resent.';
     case 'not_configured':
       return 'The bridge is missing a required secret, or its token is too short.';
     case 'bridge_disabled':
@@ -123,7 +158,7 @@ export const errorResponse = (error: BridgeError): Response => {
     error.kind === 'unauthorized'
       ? { 'www-authenticate': 'Bearer' }
       : error.kind === 'method_not_allowed'
-        ? { allow: 'GET' }
+        ? { allow: error.allow }
         : {};
   return new Response(
     JSON.stringify({ error: { code: error.kind, message: messageOf(error), ...vendor } }),

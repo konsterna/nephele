@@ -83,6 +83,12 @@ export default defineConfig(
     },
   },
   {
+    // The entry point wires the handler's one structured write log
+    // line to the platform log. Everywhere else, no console at all.
+    files: ['src/index.ts'],
+    rules: { 'no-console': 'off' },
+  },
+  {
     files: ['**/*.test.ts'],
     // Tests wire mutable in-memory sinks into ports; production code stays immutable.
     rules: { 'functional/immutable-data': 'off', 'functional/prefer-readonly-type': 'off' },

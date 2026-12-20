@@ -10,8 +10,9 @@ import { err, ok } from './result.js';
  * 32 bytes, and neither the configured token's length nor a shared
  * prefix can be read out of the timing. A static bearer token is
  * replayable if it leaks; the answer to that is the narrowness of the
- * bridge (three reads, nothing else), the kill switch, and rotating
- * the token — not a more elaborate protocol the caller cannot speak.
+ * bridge (three reads, and allow-listed commands under a separate
+ * token), the kill switches, and rotating the token — not a more
+ * elaborate protocol the caller cannot speak.
  */
 
 /**
@@ -65,13 +66,28 @@ export const tokensMatch = async (presented: string, expected: string): Promise<
   return digestsMatch(presentedDigest, expectedDigest);
 };
 
+export type Role = 'read' | 'write';
+
+/**
+ * Which role a presented token carries, if either. Both tokens are
+ * compared unconditionally — against an empty string when no write
+ * token is configured, which no presented token can match — so the
+ * timing does not say which comparison succeeded, or whether a write
+ * token exists. The roles do not nest: the write token reads nothing,
+ * because a superset token would mean every routine read is made with
+ * a credential that can also operate the home.
+ */
 export const authenticate = async (
   header: string | null,
-  expected: string,
-): Promise<Result<'authenticated', BridgeError>> => {
+  readToken: string,
+  writeToken: string | undefined,
+): Promise<Result<Role, BridgeError>> => {
   const presented = parseBearerToken(header);
   if (presented === undefined) return err({ kind: 'unauthorized' });
-  return (await tokensMatch(presented, expected))
-    ? ok('authenticated')
-    : err({ kind: 'unauthorized' });
+  const [isRead, isWrite] = await Promise.all([
+    tokensMatch(presented, readToken),
+    tokensMatch(presented, writeToken ?? ''),
+  ]);
+  if (isRead) return ok('read');
+  return isWrite ? ok('write') : err({ kind: 'unauthorized' });
 };

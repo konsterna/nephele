@@ -10,6 +10,11 @@ const handler = createHandler({
   fetch: (url, init) => fetch(url, init),
   now: () => Date.now(),
   nonce: () => crypto.randomUUID(),
+  // The one log line the bridge writes, per parsed command. Its shape
+  // is fixed in the handler and cannot carry a secret or a parameter.
+  log: (line) => {
+    console.log(line);
+  },
 });
 
 export default {

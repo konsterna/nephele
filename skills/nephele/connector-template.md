@@ -1,4 +1,4 @@
-# Connector template: Nephele (SwitchBot, read-only)
+# Connector templates: Nephele (SwitchBot read, and optional write)
 
 Copy this file into wherever your agent platform keeps custom connector
 documents, replace the bracketed placeholders, and delete this introduction
@@ -13,8 +13,11 @@ Two rules while filling it in:
    token value in a file, you are looking at the wrong field — find the vault
    reference or credential binding instead, or stop and reconsider the
    platform.
-2. **Keep the read-only boundary explicit.** Agents behave better when the
-   document says what does not exist, not only what does.
+2. **Keep the boundaries explicit.** Agents behave better when the document
+   says what does not exist, not only what does. Reads and writes are
+   separate connectors with separate tokens; never merge them into one
+   document with two credentials, and skip the write template entirely if
+   the deployment has no write configuration.
 
 ---
 
@@ -23,7 +26,8 @@ Two rules while filling it in:
 Read-only access to the user's SwitchBot devices through Nephele, a
 self-deployed Cloudflare Worker that holds the SwitchBot credentials and signs
 SwitchBot OpenAPI v1.1 requests itself. This connector cannot control devices,
-run scenes, or configure webhooks; those routes do not exist in the bridge.
+run scenes, or configure webhooks: its token is refused on the command route,
+and the others do not exist in the bridge at all.
 
 Behavior rules, response shapes, budget limits, and the error playbook are in
 the Nephele agent skill (`skills/nephele/SKILL.md` in the Nephele repository).
@@ -98,3 +102,56 @@ of traveling.*
 - Kill switch: `NEPHELE_DISABLED` set to `"true"` stops the bridge entirely.
   If you see `503 bridge_disabled`, stop and ask the user; do not work around
   it.
+
+---
+
+# Nephele write — SwitchBot allow-listed commands
+
+*Only for a deployment where the operator configured write access. Register
+this as a second connector, holding only the write token.*
+
+Command access to an allow-listed few of the user's SwitchBot devices through
+the same Nephele Worker. This connector reads nothing: its token is refused
+on every read route, and status checks belong to the read connector. The
+operator's allow-list decides which (device, command) pairs and which
+learned-remote buttons exist; scenes, `toggle`, locks, and every other device
+class do not exist here. Confirmation rules, command shapes, and the error
+playbook are in the Nephele agent skill; read it before first use.
+
+## Base URL
+
+`https://nephele.<your-subdomain>.workers.dev`
+
+## Authentication
+
+- Type: bearer token, the write token only.
+- Header: `Authorization: Bearer <token>`, presented by the platform from its
+  secure vault.
+- Credential reference: `<name or ID of the vault entry, if your platform uses one>`
+- Never ask the user for the token. `403 insufficient_role` means the wrong
+  connector was used; `503 write_not_configured` or `write_disabled` means
+  the deployment is not accepting commands, and the answer is to stop and say
+  so.
+
+## Route
+
+| Route | Auth | Description |
+| --- | --- | --- |
+| `POST /switchbot/devices/:id/commands` | write token | One typed command, JSON only, 1 KiB at most |
+
+Success is `{"sent":true,"deviceId":...,"command":...,"vendorStatusCode":100}`
+— sent and accepted by the vendor, not proof a device acted. Verify a bulb
+through the read connector's status; infrared cannot be verified, so say
+"sent." `504 command_outcome_unknown` may have executed: never resend it
+blindly.
+
+## Limits and etiquette
+
+- A clear instruction needs no confirmation; an ambiguous one — which device,
+  what temperature or mode, an inferred rather than requested action — is
+  confirmed first, with the exact command stated.
+- `setAll` sends an air conditioner's whole state and switches it on. Never
+  guess a field the user did not state.
+- A `403 command_not_allowed` is the operator's boundary. Do not probe.
+- Commands and verifying reads spend the same 10,000 calls a day as everything
+  else on the account. One command, one decision; no loops, no blind retries.

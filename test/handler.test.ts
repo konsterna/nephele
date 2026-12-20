@@ -44,6 +44,7 @@ const makeHandler = (upstream: Upstream = okUpstream) => {
     },
     now: () => NOW,
     nonce: () => NONCE,
+    log: () => undefined,
   });
   return { calls, handler };
 };
@@ -191,7 +192,7 @@ describe('authentication', () => {
 });
 
 describe('routing', () => {
-  it.each(['/', '/switchbot', '/nope', '/switchbot/devices/', '/switchbot/devices/x/commands'])(
+  it.each(['/', '/switchbot', '/nope', '/switchbot/devices/', '/switchbot/scenes/x/execute'])(
     'answers 404 for the unknown authorized path %s',
     async (path) => {
       const { calls, handler } = makeHandler();
@@ -394,6 +395,7 @@ describe('internal failures', () => {
       nonce: () => {
         throw new Error(`boom ${SWITCHBOT_SECRET}`);
       },
+      log: () => undefined,
     });
     const response = await handler(authorized('/switchbot/devices'), env);
     expect(response.status).toBe(500);
