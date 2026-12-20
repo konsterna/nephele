@@ -18,12 +18,25 @@
   "vars": {
     // The kill switch. Only the exact string "true" disables the
     // bridge; see the operations guide for how to flip it in a hurry.
-    "NEPHELE_DISABLED": "false"
+    "NEPHELE_DISABLED": "false",
+    // The write-only kill switch, same rule: only "true" stops
+    // commands, and reads continue either way.
+    "NEPHELE_WRITE_DISABLED": "false"
   },
   "secrets": {
     // Names only, so local development warns when one is missing.
     // Values are set with `wrangler secret put` and live in
     // Cloudflare's secret store.
+    // Write access adds two optional secrets, deliberately not listed
+    // as required: NEPHELE_WRITE_TOKEN and NEPHELE_WRITE_ALLOWLIST.
+    // Without both, nothing can be commanded. The allow-list is a
+    // secret rather than a file here because device ids are
+    // account-specific; see ADR 0005 for the compromise. Deployed
+    // secrets set with `wrangler secret put` are bindings either way,
+    // but note a Wrangler quirk: with `secrets.required` present,
+    // undeclared keys in `.dev.vars` are ignored in local development,
+    // so testing writes locally takes a local-only config without
+    // this block (Cloudflare's own documented workaround).
     "required": ["SWITCHBOT_TOKEN", "SWITCHBOT_SECRET", "NEPHELE_TOKEN"]
   }
 }

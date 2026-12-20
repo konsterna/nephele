@@ -157,7 +157,6 @@ describe('parseRoute', () => {
     '/switchbot/devices/',
     '/switchbot/devices//status',
     '/switchbot/devices/x',
-    '/switchbot/devices/x/commands',
     '/switchbot/devices/x/status/extra',
     '/switchbot/scenes/x/execute',
     '/SwitchBot/devices',
@@ -168,15 +167,26 @@ describe('parseRoute', () => {
   it('answers method_not_allowed for a known path with another method', () => {
     expect(parseRoute('POST', '/switchbot/devices')).toEqual({
       ok: false,
-      error: { kind: 'method_not_allowed' },
+      error: { kind: 'method_not_allowed', allow: 'GET' },
     });
     expect(parseRoute('POST', '/switchbot/scenes')).toEqual({
       ok: false,
-      error: { kind: 'method_not_allowed' },
+      error: { kind: 'method_not_allowed', allow: 'GET' },
     });
     expect(parseRoute('POST', '/switchbot/devices/x/status')).toEqual({
       ok: false,
-      error: { kind: 'method_not_allowed' },
+      error: { kind: 'method_not_allowed', allow: 'GET' },
+    });
+  });
+
+  it('accepts only POST on the command route', () => {
+    expect(parseRoute('POST', '/switchbot/devices/A1B2C3D4E5F6/commands')).toEqual({
+      ok: true,
+      value: { kind: 'commands', deviceId: 'A1B2C3D4E5F6' },
+    });
+    expect(parseRoute('GET', '/switchbot/devices/x/commands')).toEqual({
+      ok: false,
+      error: { kind: 'method_not_allowed', allow: 'POST' },
     });
   });
 

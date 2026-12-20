@@ -22,8 +22,16 @@ That one distinction resolves most debugging confusion.
 | --- | --- | --- | --- | --- |
 | 401 | `unauthorized` | Missing or wrong bridge token | Caller | The `Authorization: Bearer …` header is present; the token in the agent platform's vault matches the current `NEPHELE_TOKEN` secret; you did not rotate one side without the other. Never debug this by pasting the token into a chat. |
 | 400 | `invalid_device_id` | The `:id` in a status path is not a plausible device ID | Caller | Copy the ID exactly from `GET /switchbot/devices`. Watch for truncated IDs, stray whitespace, URL-encoding accidents, and using a scene ID or an infrared remote ID where a physical device ID belongs. |
-| 404 | `not_found` | No such route | Caller | The path is one of the three read routes plus `/health` (see [README](../README.md#routes)). Commands, scene execution, and webhooks do not exist in v0.1; a 404 for those is the allow-list working. Check for typos and doubled prefixes. |
-| 405 | `method_not_allowed` | Real route, wrong method | Caller | Everything in v0.1 is `GET`. If a client or agent is sending `POST`, fix the client; do not go looking for a write route to satisfy it. |
+| 404 | `not_found` | No such route | Caller | The path is one of the three read routes, the command route, or `/health` (see [README](../README.md#routes)). Scene execution and webhooks do not exist; a 404 for those is the allow-list working. Check for typos and doubled prefixes. |
+| 405 | `method_not_allowed` | Real route, wrong method | Caller | Reads are `GET`; the command route is `POST`, and the `Allow` header says which. Fix the client; do not go looking for another route to satisfy it. |
+| 403 | `insufficient_role` | A real token, the wrong role: the read token on the command route, or the write token on a read | Caller | The roles do not nest, by design. Use the read connector for reads and the write connector for commands; if one connector holds the other's token, fix the vault entry, not the bridge. |
+| 403 | `command_not_allowed` | That (device, command) pair — or that remote button — is not in the allow-list | Operator's boundary | An unlisted device and an unlisted command answer identically, so check your own allow-list copy in your password manager. Widening it is a deliberate edit and a new secret value, never a debugging step. |
+| 400 | `invalid_command` | The command body is not one the bridge sends: bad JSON, unknown command or field, wrong type, out of range | Caller | Compare against the command shapes in the [README](../README.md#commands). Remember there is no `toggle`, temperatures are whole degrees from 16 to 30 C, and modes are names, not vendor codes. Nothing reached SwitchBot. |
+| 413 | `body_too_large` | A command body over 1 KiB | Caller | A real command is a few dozen bytes. Something is sending the wrong document. |
+| 415 | `unsupported_media_type` | A command without `Content-Type: application/json` | Caller | Set the header; the bridge does not sniff bodies. |
+| 503 | `write_not_configured` | Writes are unset, or their configuration is unusable: missing allow-list, a list the strict parser refused, a short or duplicated write token | Deployment | Reads continuing is by design. Check both write secret names exist (`wrangler secret list`), then re-read your allow-list against [setup.md](setup.md#write-access-optional) — one unknown field disables the whole list rather than part of it. The response deliberately does not say which cause it was. |
+| 503 | `write_disabled` | The write kill switch is on | Operator, deliberately | `NEPHELE_WRITE_DISABLED` is `"true"`. Reads still work. If you did not turn it on, find out who did before turning it off. |
+| 504 | `command_outcome_unknown` | A command timed out or its connection dropped; it may or may not have executed, and it was not resent | Vendor or network | **Do not resend to find out.** Check the device's status where one exists, or look at the device. Infrared commands can only be settled by eye or by a sensor that noticed. Decide from evidence, then send a fresh absolute command if one is still wanted. |
 | 503 | `not_configured` | Required secrets are missing, or `NEPHELE_TOKEN` is under 32 characters | Deployment | `SWITCHBOT_TOKEN`, `SWITCHBOT_SECRET`, and `NEPHELE_TOKEN` are all set with `wrangler secret put` on the Worker you are actually calling. Common cause: secrets set before a rename, or on a different Cloudflare account. `pnpm exec wrangler secret list` shows names (never values). |
 | 503 | `bridge_disabled` | The kill switch is on | Operator, deliberately | `NEPHELE_DISABLED` is `"true"`. If you turned it on, this is success. If you did not, find out who or what did before turning it off — check `wrangler.jsonc`, the dashboard, and recent deploys. `/health` also returns this, by design. |
 | 502 | `vendor_auth_error` | SwitchBot rejected the signed request's authentication | Vendor credentials, or budget | The SwitchBot token/secret in the Worker are current and were pasted without truncation; the secret was not regenerated in the app since; **and you have not exhausted the 10,000 calls/day limit**, which SwitchBot's documentation says also returns an authorization error. A bridge that worked all day and starts failing this way in the evening (UTC) is often the daily limit, not a credential problem. |
@@ -46,7 +54,7 @@ Two general habits make all of the above easier:
 
 ## Token rotation
 
-There are two independent credentials, and they rotate independently. Know
+The credentials are independent, and they rotate independently. Know
 which one you are rotating and why.
 
 ### The bridge token (`NEPHELE_TOKEN`)
@@ -67,6 +75,17 @@ overlap period in which a leaked token still works.
 4. Verify: the old token returns `401 unauthorized`, the new token reads the
    device list, and the agent can do one verified read.
 5. Delete the old value from your password manager.
+
+### The write token (`NEPHELE_WRITE_TOKEN`)
+
+The same cutover as the read token, with one addition: because this token
+operates devices, flip `NEPHELE_WRITE_DISABLED` on first if there is any
+suspicion about the old value, and turn it back off only after the old token
+is confirmed dead. Rotating the write token never touches reads, and rotating
+the read token never touches writes. To retire write access altogether,
+delete both write secrets (`pnpm exec wrangler secret delete
+NEPHELE_WRITE_TOKEN` and `NEPHELE_WRITE_ALLOWLIST`); the deployment returns
+to exactly the read-only surface.
 
 ### The SwitchBot token and secret
 
@@ -124,10 +143,13 @@ while you think.
 6. **Turn the bridge back on** only after the new token is in the vault and
    the old one is confirmed dead (`401`).
 
-Be clear-eyed about impact while you do this: a leaked bridge token cannot
-operate devices in v0.1, but it can read your device list and sensor readings,
-which can imply presence and routines. If the token was exposed publicly for
-any real length of time, assume it was used.
+Be clear-eyed about impact while you do this: a leaked read token cannot
+operate devices, but it can read your device list and sensor readings, which
+can imply presence and routines. A leaked write token reads nothing, but it
+can send the allow-listed commands to the allow-listed devices — for that
+one, the write kill switch (or the global one) comes before everything, and
+the write log lines below say what was commanded and when. If a token was
+exposed publicly for any real length of time, assume it was used.
 
 ## Updating Nephele
 
@@ -159,8 +181,11 @@ remember that the token is now part of your leak-response inventory. See
 
 ## Logs and observability
 
-Nephele is quiet on purpose: no secret values in logs, no request bodies to
-log in the first place, and no analytics. When you need to see what the Worker
+Nephele is quiet on purpose: no secret values in logs, no request bodies
+logged, and no analytics. The one line it writes is per parsed command —
+`{"event":"nephele_write","deviceId":...,"command":...,"result":...}` — with
+no token and no parameters, because operating a home with no record at all
+would be its own carelessness. Reads stay silent. When you need to see what the Worker
 is doing:
 
 - `pnpm exec wrangler tail` streams live logs from the deployed Worker. Useful
@@ -174,9 +199,10 @@ is doing:
   the daily API limit. Local-time arithmetic across three systems is how
   "it broke at midnight" mysteries are made.
 
-There is no built-in audit log of who read what, because there is one token and
-no stored state. If you need that, you have outgrown v0.1's design; see the
-non-goals in the [README](../README.md#roadmap).
+Beyond that write line there is no audit log — nothing of who read what —
+because there is no stored state, and Cloudflare's log retention is what it
+is. If you need more, you have outgrown this design; see the non-goals in the
+[README](../README.md#roadmap).
 
 ## Vendor rate limit
 

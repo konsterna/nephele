@@ -11,6 +11,7 @@ consequences, and the alternatives that were considered.
 | [0002](0002-allow-list-not-proxy.md) | An allow-list of routes, not a proxy | Accepted |
 | [0003](0003-read-only-first.md) | Read-only first, and the constraints on any future write access | Accepted |
 | [0004](0004-configuration-as-code.md) | Configuration as code without infrastructure-as-code tools | Accepted |
+| [0005](0005-write-access.md) | Write access for a closed set of devices, under a separate token | Accepted |
 
 Dates are ISO 8601. A decision that changes gets a new record that supersedes
 the old one; accepted records are not quietly rewritten.

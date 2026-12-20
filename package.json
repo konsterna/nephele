@@ -1,9 +1,9 @@
 {
   "name": "nephele",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "A minimal, read-only SwitchBot authentication bridge for Muse, running on Cloudflare Workers.",
+  "description": "A minimal SwitchBot authentication bridge for Muse, running on Cloudflare Workers: reads, and allow-listed typed commands only where configured.",
   "license": "MIT",
   "packageManager": "pnpm@12.29.0",
   "engines": {

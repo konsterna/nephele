@@ -1,15 +1,17 @@
 ---
 name: nephele
-description: Read the user's SwitchBot devices through their self-deployed Nephele bridge (a read-only Cloudflare Worker): list devices and scenes, read one device's status such as temperature, humidity, motion, contact, battery, or curtain position. Use when the user asks about their home's SwitchBot devices or sensor readings. Read-only; cannot control devices.
+description: Read the user's SwitchBot devices through their self-deployed Nephele bridge (a Cloudflare Worker), and, only where the operator configured it, send allow-listed typed commands to a color bulb, an infrared air conditioner, or named buttons on a learned infrared remote. Use when the user asks about their home's SwitchBot devices, sensor readings, or operating those allow-listed devices.
 ---
 
-# Nephele: reading SwitchBot devices
+# Nephele: reading and, where configured, operating SwitchBot devices
 
 Nephele is a small bridge the user deployed in their own Cloudflare account.
 It holds their SwitchBot credentials, signs SwitchBot OpenAPI v1.1 requests
-itself, and exposes three read routes behind one bearer token. Your platform
-holds that token in its secure vault and presents it for you; you never see
-it, and you never need to.
+itself, and exposes three read routes behind a read token and — only if the
+operator set it up — one command route behind a separate write-only token,
+usually registered as a second connector. Your platform holds those tokens in
+its secure vault and presents them for you; you never see them, and you never
+need to.
 
 Project documentation, if you need the long version: the repository README,
 `docs/setup.md`, and `docs/operations.md`. The connector document for this
@@ -29,20 +31,24 @@ readings those devices produce, for example:
 
 Do not use it for:
 
-- **Controlling anything.** v0.1 is read-only. There is no command route, no
-  scene execution, and no webhook setup. If the user asks you to turn
-  something on, say plainly that the bridge is read-only and offer the reading
-  or the instructions instead. Do not probe for undocumented routes; a 404 is
-  the allow-list working, not a puzzle.
+- **Controlling anything the operator did not allow-list.** Commands exist
+  only for the (device, command) pairs in the operator's allow-list, only for
+  a color bulb, an infrared air conditioner, and named learned-remote
+  buttons. There is no scene execution, no `toggle`, no locks, and no webhook
+  setup. A refusal is the operator's boundary, not a puzzle: do not probe for
+  other routes, devices, or spellings. If no write connector is registered,
+  or writes answer `write_not_configured`, the deployment is read-only; say
+  so plainly and offer the reading or the instructions instead.
 - Weather, other people's homes, or devices that are not the user's SwitchBot
   devices.
 - Continuous monitoring by polling. See the budget rules below.
 
 ## Routes
 
-All routes are `GET`. Read routes require the bearer token, which the platform
-presents from its vault. Query strings are ignored by the bridge; do not
-invent parameters.
+Reads are `GET` under the read token; the command route is `POST` under the
+write token. The roles do not nest — each token is refused on the other's
+routes — so use the connector that matches the job. Query strings are ignored
+by the bridge; do not invent parameters.
 
 | Route | Returns |
 | --- | --- |
@@ -50,6 +56,28 @@ invent parameters.
 | `GET /switchbot/devices` | Physical devices and virtual infrared remotes |
 | `GET /switchbot/devices/:id/status` | Current status of one physical device |
 | `GET /switchbot/scenes` | Manual scenes, ID and name only |
+| `POST /switchbot/devices/:id/commands` | One allow-listed typed command (write connector only) |
+
+Command bodies are exactly one of these shapes, with no extra fields:
+
+```json
+{"command":"turnOff"}
+{"command":"setBrightness","brightness":50}
+{"command":"setColor","red":255,"green":180,"blue":120}
+{"command":"setColorTemperature","kelvin":2700}
+{"command":"setAll","temperatureC":24,"mode":"heat","fan":"auto"}
+{"command":"customize","button":"Power"}
+```
+
+`turnOn` exists for bulbs only. Brightness 1-100, color channels 0-255, color
+temperature 2700-6500 K, air-conditioner temperatures whole degrees from 16
+to 30 C, modes `auto`/`cool`/`dry`/`fan`/`heat`, fan speeds
+`auto`/`low`/`medium`/`high`. `setAll` always switches the unit on with the
+full state you send — there is no temperature-only change, so never guess the
+mode or fan speed the user did not state; switching off is `turnOff`. A
+`customize` button is named exactly as in the SwitchBot app. Success answers
+`{"sent":true,"deviceId":...,"command":...,"vendorStatusCode":100}`: sent and
+accepted by the vendor, **not** proof a device acted.
 
 Successful read responses are SwitchBot's JSON unchanged. That means the
 envelope is SwitchBot's:
@@ -203,7 +231,7 @@ present the inference as fact.
   devices in `deviceList`. Do not request status for `infraredRemoteList`
   entries, and never claim to know whether a TV or air conditioner controlled
   by infrared is currently on. At most, you know what was last sent, and in
-  v0.1 you do not even know that.
+  you know only what was sent, never that it took effect.
 - **The daily budget is real.** SwitchBot limits the OpenAPI to 10,000 calls
   per day per account, shared with everything else using the user's
   credentials, and exceeding it returns an authorization error. Read on
@@ -229,21 +257,37 @@ present the inference as fact.
   comfortable and nobody is there" is two inferences wearing a reading's
   clothes. Label inferences as inferences.
 
-### If a future version adds write access
+### Operating devices
 
-v0.1 cannot write, but the rules are decided now so they are not improvised
-later. If you ever find yourself with a Nephele deployment that supports
-commands:
+Confirmation follows the clarity of the instruction, not a fixed ritual:
 
-- Confirm with the user before operating a physical device, unless they have
-  given a standing instruction that clearly covers the action.
-- After a command, read the device's status to verify the result where the
-  device supports status. For infrared devices there is no verification; say
-  the command was sent, not that it worked.
-- **Never resend a timed-out or ambiguous command.** It may have executed.
-  Report the ambiguity, check status if possible, and let the user decide.
-- A command refused by the bridge's allow-list is the operator's boundary, not
-  an obstacle to route around.
+- **A clear instruction needs no confirmation.** "Turn the living room bulb
+  off," "set the air conditioner to 24, heat, auto" — the user has decided;
+  asking again is friction, not safety. A standing instruction that clearly
+  covers the action counts the same way.
+- **An ambiguous one does.** Which device, what temperature, which mode, a
+  learned button whose effect you do not know, an action inferred from
+  context rather than asked for ("it feels cold" is not an instruction to
+  heat) — state the exact command you would send and confirm first. Never
+  fill in a missing mode, fan speed, or temperature from habit: `setAll`
+  sends the whole state, so a guessed field is a real change to the room.
+- **Verify where verification exists.** After a bulb command, read its status
+  and report what the device says. Infrared has no feedback: say the command
+  was sent, not that it worked, and never upgrade "sent" to "on" in later
+  turns. A sensor reading that changes afterward is evidence, labeled as
+  evidence.
+- **Never resend an ambiguous command.** `command_outcome_unknown` means it
+  may have executed. Check status where one exists, otherwise ask the user
+  to look; then, if still wanted, send one fresh absolute command. Learned
+  buttons are the sharp case — many are toggles in effect, so a blind resend
+  can undo the first press.
+- **One command, one decision.** Do not chain commands to explore, sweep
+  brightness to find a value, or retry a refusal with variations. A command
+  refused by the allow-list is the operator's boundary, not an obstacle to
+  route around, and widening that list is the operator's edit, never yours to
+  talk them into mid-task.
+- **The daily budget covers commands too.** Every command and every verifying
+  status read spends the same 10,000 calls a day. Verify once, not in a loop.
 
 ## Error playbook
 
@@ -256,8 +300,15 @@ ask, and do not retry first and explain later.
 | --- | --- | --- |
 | `unauthorized` (401) | The bridge rejected the stored token. The token in the vault and the Worker's token may be out of sync, for example after a rotation. | Stop. Do not ask for the token. Point them to the rotation steps in `docs/operations.md`; the fix happens in the vault and Wrangler, not in chat. |
 | `invalid_device_id` (400) | That device ID is not shaped like one the bridge accepts. | Re-resolve the ID from the device list. If it came from the list unchanged, report the mismatch plainly; it may be a bridge bug worth an issue. |
-| `not_found` (404) | That route does not exist; the bridge exposes only the three reads. | Check your own path first. If the user wanted a capability v0.1 lacks, say so instead of probing. |
-| `method_not_allowed` (405) | The bridge is read-only; everything is `GET`. | Fix the request. This is almost always your bug. |
+| `not_found` (404) | That route does not exist; the bridge exposes the three reads and one command route. | Check your own path first. If the user wanted a capability the bridge lacks — scenes, locks, other device classes — say so instead of probing. |
+| `method_not_allowed` (405) | Wrong method for that route; the `Allow` header says which. | Fix the request. This is almost always your bug. |
+| `insufficient_role` (403) | A real token, the wrong role: reads and writes are separate credentials. | Use the other connector. If both connectors fail this way, their vault entries may be swapped; tell the user, do not experiment. |
+| `command_not_allowed` (403) | That device, command, or button is not in the operator's allow-list. | Stop. Report the boundary plainly. Do not try other devices, spellings, or commands to find one that passes. |
+| `invalid_command` (400) | The command body was not a shape the bridge sends. Nothing reached SwitchBot. | Fix your own body against the shapes above — ranges, whole degrees, named modes, no extra fields. If the user's request itself is out of range, say what the bridge accepts and ask. |
+| `body_too_large` (413) / `unsupported_media_type` (415) | The command request was malformed at the transport level. | Your bug. Send small JSON with the right content type. |
+| `write_not_configured` (503) | This deployment cannot command anything: writes are unset or their configuration is unusable. Reads still work. | Say the bridge is effectively read-only right now and point to `docs/setup.md`, write access. Do not guess which cause it was. |
+| `write_disabled` (503) | The write kill switch is on; commands are deliberately refused while reads continue. | Stop and ask. Someone turned it on. |
+| `command_outcome_unknown` (504) | The command may or may not have executed; the bridge did not resend it. | Never resend blindly. Check status where one exists, otherwise ask the user to look, and report the ambiguity as ambiguity. |
 | `not_configured` (503) | The Worker is deployed but missing one or more secrets. | Point to `docs/setup.md` section 5. Do not ask what the secret values are. |
 | `bridge_disabled` (503) | The kill switch is on, so the bridge is deliberately refusing everything, including health checks. | Stop and ask. Someone turned it on — possibly during an incident. Never treat this as an outage to work around. |
 | `vendor_auth_error` (502) | SwitchBot rejected the bridge's signed request. Either the SwitchBot credentials in the Worker are stale, or the account has hit its 10,000 calls/day limit, which SwitchBot also reports as an authorization error. | Ask whether credentials were regenerated or something has been polling today. Do not loop; if it is the daily cap, every retry is wasted. |
