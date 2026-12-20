@@ -1,0 +1,29 @@
+{
+  // The single source of deployment configuration. Nothing in here is
+  // account-specific: no account id, no KV namespace, no routes. A
+  // fresh clone deploys to the operator's own workers.dev subdomain
+  // as-is, and the only values that differ between operators are the
+  // secrets, which are not in this file or any other.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nephele",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // No nodejs_compat: the Worker is Web APIs only.
+  "observability": {
+    "enabled": true,
+    // Query strings are never forwarded upstream, and there is no
+    // reason for one to sit in a log either.
+    "redact_query_string": true
+  },
+  "vars": {
+    // The kill switch. Only the exact string "true" disables the
+    // bridge; see the operations guide for how to flip it in a hurry.
+    "NEPHELE_DISABLED": "false"
+  },
+  "secrets": {
+    // Names only, so local development warns when one is missing.
+    // Values are set with `wrangler secret put` and live in
+    // Cloudflare's secret store.
+    "required": ["SWITCHBOT_TOKEN", "SWITCHBOT_SECRET", "NEPHELE_TOKEN"]
+  }
+}

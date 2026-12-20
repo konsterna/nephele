@@ -1,0 +1,12 @@
+# Local development secrets. Copy to .dev.vars (which is git-ignored)
+# and fill in real values there, never here.
+#
+# SWITCHBOT_TOKEN / SWITCHBOT_SECRET: from the SwitchBot app's
+#   Developer Options (Profile, Preferences, About, then tap the app
+#   version ten times).
+# NEPHELE_TOKEN: the bearer token callers present to this bridge.
+#   Generate it, do not invent it:  openssl rand -hex 32
+#   The bridge refuses to run with one shorter than 32 characters.
+SWITCHBOT_TOKEN="replace-me"
+SWITCHBOT_SECRET="replace-me"
+NEPHELE_TOKEN="replace-me-with-the-output-of-openssl-rand-hex-32"

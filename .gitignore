@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+coverage/
+dist/
+
+# Secrets, in every local form. The example file is the one exception.
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+
+*.log
+.DS_Store

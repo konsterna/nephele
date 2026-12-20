@@ -1,0 +1,16 @@
+# Supply-chain settings. Since pnpm 11 only registry and auth settings are
+# read from .npmrc; everything else lives here.
+# Three days, in minutes: newly published versions are not installed until
+# they have been public for 72 hours. The registry analyzes packages at
+# publication and blocks some within minutes, so this is a second layer for
+# misses; compromised-release removals are essentially complete by 72 hours,
+# and a longer cooldown mainly delays security fixes.
+minimumReleaseAge: 4320
+saveExact: true
+strictPeerDependencies: true
+autoInstallPeers: false
+# No dependency build scripts run. esbuild and workerd ship prebuilt
+# platform binaries as optional dependencies, so neither needs one.
+allowBuilds:
+  esbuild: false
+  workerd: false
